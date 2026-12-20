@@ -5,6 +5,7 @@ build/
 coverage/
 dist/
 *.tsbuildinfo
+apps/web/src/generated/
 next-env.d.ts
 
 # Local environment files. Never commit real credentials.

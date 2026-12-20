@@ -14,10 +14,18 @@
     "start": "bun run --cwd apps/web start",
     "lint": "bun run --cwd apps/web lint",
     "typecheck": "bun run --cwd apps/web typecheck",
-    "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "test": "bun run --cwd apps/web test",
+    "format": "bun node_modules/prettier/bin/prettier.cjs --write .",
+    "format:check": "bun node_modules/prettier/bin/prettier.cjs --check .",
+    "db:generate": "bunx --bun prisma generate",
+    "db:migrate": "bunx --bun prisma migrate dev",
+    "db:deploy": "bunx --bun prisma migrate deploy",
+    "db:studio": "bunx --bun prisma studio",
+    "postinstall": "bunx --bun prisma generate"
   },
   "devDependencies": {
-    "prettier": "3.10.3"
+    "dotenv": "18.0.10",
+    "prettier": "3.10.3",
+    "prisma": "7.10.1"
   }
 }

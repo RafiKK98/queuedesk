@@ -1,17 +1,12 @@
+import { fileURLToPath } from "node:url";
+import { config } from "dotenv";
 import type { NextConfig } from "next";
 
+config({ path: fileURLToPath(new URL("../../.env", import.meta.url)), quiet: true });
+
 const nextConfig: NextConfig = {
-  /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
-  turbopack: {
-    rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
-      },
-    },
-  },
 };
 
 export default nextConfig;
