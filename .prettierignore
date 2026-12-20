@@ -1,0 +1,10 @@
+node_modules
+.next
+out
+build
+coverage
+dist
+bun.lock
+*.ico
+next-env.d.ts
+QUEUEDESK_PROJECT_PLAN.md
