@@ -1,12 +1,14 @@
 import "./env";
 import { getWorkerConfig } from "./config";
 import { getErrorMessage } from "./errors";
+import { startWorkerHeartbeat } from "./health";
 import { logger } from "./logger";
 import { startWorker } from "./worker";
 
 async function main() {
   const config = getWorkerConfig();
   const runtime = await startWorker(config, { logger });
+  const stopHeartbeat = startWorkerHeartbeat(logger);
 
   logger.info("QueueDesk worker started", {
     queue: config.rabbitmq.queue,
@@ -30,10 +32,12 @@ async function main() {
       void runtime
         .close()
         .then(() => {
+          stopHeartbeat();
           logger.info("QueueDesk worker stopped");
           process.exitCode = 0;
         })
         .catch((error: unknown) => {
+          stopHeartbeat();
           logger.error("Worker shutdown failed", {
             error: getErrorMessage(error),
           });
