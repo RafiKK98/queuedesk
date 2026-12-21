@@ -1,5 +1,24 @@
 {
   "name": "@queuedesk/worker",
   "version": "0.0.0",
-  "private": true
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "lint": "bun ../../apps/web/node_modules/eslint/bin/eslint.js --config ../../apps/web/eslint.config.mjs src",
+    "typecheck": "bun node_modules/typescript/bin/tsc --noEmit",
+    "test": "bun node_modules/vitest/vitest.mjs run"
+  },
+  "dependencies": {
+    "@queuedesk/shared": "workspace:*",
+    "amqplib": "2.4.4",
+    "dotenv": "18.0.10"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "typescript": "^5",
+    "vitest": "5.1.2"
+  },
+  "packageManager": "bun@1.4.5"
 }

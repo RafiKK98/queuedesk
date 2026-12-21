@@ -123,7 +123,7 @@ export function Dashboard() {
           </h1>
           <p className="max-w-2xl text-sm leading-6 text-slate-600">
             Submit report jobs, follow their status, and inspect job details. Jobs are stored in
-            PostgreSQL and remain pending until background processing is added.
+            PostgreSQL, queued in RabbitMQ, and processed by a background worker.
           </p>
         </section>
 

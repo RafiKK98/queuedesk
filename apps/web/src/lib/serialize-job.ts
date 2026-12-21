@@ -1,4 +1,4 @@
-import type { Job } from "@/generated/prisma/client";
+import type { Job } from "@queuedesk/shared/prisma";
 import type { JobDto, JobInput } from "@/lib/job-types";
 
 export function serializeJob(job: Job): JobDto {

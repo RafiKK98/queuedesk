@@ -65,7 +65,7 @@ export function JobForm({ onCreated }: { onCreated: (job: JobDto) => void }) {
       setName("");
       setRecordCount(DEFAULT_RECORD_COUNT);
       setFieldErrors({});
-      setSuccessMessage("Job submitted and saved as pending.");
+      setSuccessMessage("Job queued for background processing.");
       onCreated(job);
     } catch (error) {
       if (error instanceof ApiClientError && error.details) {
@@ -91,7 +91,7 @@ export function JobForm({ onCreated }: { onCreated: (job: JobDto) => void }) {
           Submit a report job
         </h2>
         <p className="mt-1 text-sm text-slate-500">
-          Create a job record now. It stays pending in M1 until the worker is added in M2.
+          Create a job record and queue it for background report processing.
         </p>
       </div>
 

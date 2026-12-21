@@ -7,6 +7,7 @@ config({ path: fileURLToPath(new URL("../../.env", import.meta.url)), quiet: tru
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
+  transpilePackages: ["@queuedesk/shared"],
 };
 
 export default nextConfig;

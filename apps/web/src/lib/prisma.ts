@@ -1,5 +1,5 @@
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@/generated/prisma/client";
+import { createPrismaClient } from "@queuedesk/shared/prisma";
+import type { PrismaClient } from "@queuedesk/shared/prisma";
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
@@ -17,15 +17,7 @@ export function getPrisma(): PrismaClient {
     return cachedPrisma;
   }
 
-  const connectionString = process.env.DATABASE_URL;
-
-  if (!connectionString) {
-    throw new Error("DATABASE_URL is not configured.");
-  }
-
-  cachedPrisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString }),
-  });
+  cachedPrisma = createPrismaClient();
 
   if (process.env.NODE_ENV !== "production") {
     globalForPrisma.prisma = cachedPrisma;

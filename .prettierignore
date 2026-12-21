@@ -7,5 +7,5 @@ dist
 bun.lock
 *.ico
 next-env.d.ts
-apps/web/src/generated
+packages/shared/src/generated
 QUEUEDESK_PROJECT_PLAN.md

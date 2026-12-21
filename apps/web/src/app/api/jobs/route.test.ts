@@ -1,8 +1,16 @@
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getJob } from "@/app/api/jobs/[id]/route";
 import { GET as listJobs, POST as createJob } from "@/app/api/jobs/route";
 import { getPrisma } from "@/lib/prisma";
 import type { ApiErrorResponse, JobDto, JobListResponse } from "@/lib/job-types";
+
+const { publishJobMock } = vi.hoisted(() => ({
+  publishJobMock: vi.fn(),
+}));
+
+vi.mock("@/lib/job-publisher", () => ({
+  publishJob: publishJobMock,
+}));
 
 const createdJobIds: string[] = [];
 
@@ -24,6 +32,11 @@ async function createJobThroughApi(payload: {
   createdJobIds.push(job.id);
   return job;
 }
+
+beforeEach(() => {
+  publishJobMock.mockReset();
+  publishJobMock.mockResolvedValue(undefined);
+});
 
 afterEach(async () => {
   if (createdJobIds.length > 0) {
@@ -60,6 +73,35 @@ describe("POST /api/jobs", () => {
     expect(storedJob).not.toBeNull();
     expect(storedJob?.status).toBe("PENDING");
     expect(storedJob?.input).toEqual({ recordCount: 250 });
+    expect(publishJobMock).toHaveBeenCalledTimes(1);
+    expect(publishJobMock).toHaveBeenCalledWith(job.id);
+  });
+
+  it("marks the job FAILED and returns 503 when publishing fails", async () => {
+    publishJobMock.mockRejectedValueOnce(new Error("RabbitMQ unavailable"));
+    const name = `publish-failure-${Date.now()}`;
+
+    const response = await createJob(jsonRequest({ name, options: { recordCount: 15 } }));
+    const body = (await response.json()) as ApiErrorResponse;
+
+    expect(response.status).toBe(503);
+    expect(body.error).toMatchObject({
+      code: "JOB_ENQUEUE_FAILED",
+      message: "The job could not be queued for processing. Please try again.",
+    });
+
+    const storedJobs = await getPrisma().job.findMany({ where: { name } });
+    expect(storedJobs).toHaveLength(1);
+    const [storedJob] = storedJobs;
+    createdJobIds.push(storedJob.id);
+
+    expect(storedJob.status).toBe("FAILED");
+    expect(storedJob.errorMessage).toBe(
+      "The job could not be queued for processing. Please try again.",
+    );
+    expect(storedJob.completedAt).not.toBeNull();
+    expect(storedJob.result).toBeNull();
+    expect(publishJobMock).toHaveBeenCalledWith(storedJob.id);
   });
 
   it("returns 400 for invalid JSON", async () => {
@@ -98,6 +140,7 @@ describe("POST /api/jobs", () => {
     expect(response.status).toBe(400);
     const stored = await getPrisma().job.findMany({ where: { name } });
     expect(stored).toHaveLength(0);
+    expect(publishJobMock).not.toHaveBeenCalled();
   });
 });
 

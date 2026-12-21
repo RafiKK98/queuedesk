@@ -1,6 +1,6 @@
 generator client {
   provider = "prisma-client"
-  output   = "../apps/web/src/generated/prisma"
+  output   = "../packages/shared/src/generated/prisma"
 }
 
 datasource db {

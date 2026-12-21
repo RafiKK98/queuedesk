@@ -16,7 +16,9 @@
       "dependencies": {
         "@prisma/adapter-pg": "7.10.1",
         "@prisma/client": "7.10.1",
+        "@queuedesk/shared": "workspace:*",
         "@tailwindcss/postcss": "4.3.3",
+        "amqplib": "2.4.4",
         "dotenv": "18.0.10",
         "next": "16.5.3",
         "pg": "8.23.1",
@@ -39,10 +41,31 @@
     "packages/shared": {
       "name": "@queuedesk/shared",
       "version": "0.0.0",
+      "dependencies": {
+        "@prisma/adapter-pg": "7.10.1",
+        "@prisma/client": "7.10.1",
+        "pg": "8.23.1",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@types/node": "^20",
+        "typescript": "^5",
+        "vitest": "5.1.2",
+      },
     },
     "services/worker": {
       "name": "@queuedesk/worker",
       "version": "0.0.0",
+      "dependencies": {
+        "@queuedesk/shared": "workspace:*",
+        "amqplib": "2.4.4",
+        "dotenv": "18.0.10",
+      },
+      "devDependencies": {
+        "@types/node": "^20",
+        "typescript": "^5",
+        "vitest": "5.1.2",
+      },
     },
   },
   "trustedDependencies": [
@@ -497,6 +520,8 @@
     "acorn-jsx": ["acorn-jsx@5.3.2", "", { "peerDependencies": { "acorn": "^6.0.0 || ^7.0.0 || ^8.0.0" } }, "sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ=="],
 
     "ajv": ["ajv@6.15.0", "", { "dependencies": { "fast-deep-equal": "^3.1.1", "fast-json-stable-stringify": "^2.0.0", "json-schema-traverse": "^0.4.1", "uri-js": "^4.2.2" } }, "sha512-fgFx7Hfoq60ytK2c7DhnF8jIvzYgOMxfugjLOSMHjLIPgenqa7S7oaagATUq99mV6IYvN2tRmC0wnTYX6iPbMw=="],
+
+    "amqplib": ["amqplib@2.4.4", "", {}, "sha512-IY11nvnVG1rGFqWt6Wb6HST5DjEF0lkstjqonhyfVFn4ASsQwcAqPUdgP0lpCxHRYU8w+BaVz8ZCqkxrhrnI4Q=="],
 
     "aria-query": ["aria-query@5.3.2", "", {}, "sha512-COROpnaoap1E2F000S62r6A60uHZnmlvomhfyT2DlTcrY1OrBKn2UhH7qn5wTC9zMvD0AY7csdPSNwKP+7WiQw=="],
 

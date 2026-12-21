@@ -13,7 +13,9 @@
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "@queuedesk/shared": "workspace:*",
     "@tailwindcss/postcss": "4.3.3",
+    "amqplib": "2.4.4",
     "dotenv": "18.0.10",
     "next": "16.5.3",
     "pg": "8.23.1",
