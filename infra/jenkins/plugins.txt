@@ -1,0 +1,5 @@
+git
+workflow-aggregator
+credentials-binding
+github
+pipeline-stage-view

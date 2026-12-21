@@ -1,0 +1,5 @@
+def proc = ["git", "config", "--global", "--add", "safe.directory", "/workspace/queuedesk"].execute()
+proc.waitFor()
+def proc2 = ["git", "config", "--global", "--add", "safe.directory", "/workspace/queuedesk/.git"].execute()
+proc2.waitFor()
+println("QueueDesk Jenkins: configured git safe directories")

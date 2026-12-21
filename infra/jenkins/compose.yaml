@@ -1,0 +1,45 @@
+# Separate Jenkins Compose project. Run from the repository root with:
+# docker compose -f infra/jenkins/compose.yaml --env-file infra/jenkins/.env up --build -d
+name: queuedesk-jenkins
+
+services:
+  jenkins:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: queuedesk-jenkins:local
+    restart: unless-stopped
+    user: jenkins
+    # The mounted Docker socket is root:root 0660 on Docker Desktop. This
+    # supplemental group gives the non-root jenkins user socket access.
+    group_add:
+      - "0"
+    ports:
+      - "127.0.0.1:${JENKINS_PORT:-8080}:8080"
+    environment:
+      JENKINS_OPTS: "-Djenkins.install.runSetupWizard=false"
+      JAVA_OPTS: "-Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true"
+      JENKINS_ADMIN_ID: ${JENKINS_ADMIN_ID:-admin}
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:?set JENKINS_ADMIN_PASSWORD in infra/jenkins/.env}
+      JENKINS_DATABASE_URL: ${JENKINS_DATABASE_URL:?set JENKINS_DATABASE_URL in infra/jenkins/.env}
+      JENKINS_REPO_URL: ${JENKINS_REPO_URL:-file:///workspace/queuedesk}
+      JENKINS_BRANCH: ${JENKINS_BRANCH:-main}
+      JENKINS_JOB_NAME: ${JENKINS_JOB_NAME:-queuedesk-ci}
+      JENKINS_POLL_SCHEDULE: "${JENKINS_POLL_SCHEDULE:-* * * * *}"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../../:/workspace/queuedesk:ro
+      - ./init.groovy.d:/usr/share/jenkins/ref/init.groovy.d:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - jenkins
+
+networks:
+  jenkins:
+    name: queuedesk_jenkins
+
+volumes:
+  jenkins_home:
+    name: queuedesk_jenkins_home
