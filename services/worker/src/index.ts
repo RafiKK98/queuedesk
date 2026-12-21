@@ -10,7 +10,10 @@ async function main() {
 
   logger.info("QueueDesk worker started", {
     queue: config.rabbitmq.queue,
+    retryQueue: config.rabbitmq.retryQueue,
+    dlq: config.rabbitmq.dlq,
     prefetch: config.rabbitmq.prefetch,
+    maxAttempts: config.maxAttempts,
   });
 
   let shuttingDown = false;

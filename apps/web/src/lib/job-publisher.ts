@@ -1,9 +1,9 @@
 import { connect } from "amqplib";
 import { createJobMessage } from "@queuedesk/shared/job-message";
 import {
+  assertJobQueueTopology,
   getRabbitMqSettings,
   JOB_PUBLISH_OPTIONS,
-  JOB_QUEUE_OPTIONS,
 } from "@queuedesk/shared/rabbitmq";
 
 export async function publishJob(jobId: string): Promise<void> {
@@ -15,9 +15,7 @@ export async function publishJob(jobId: string): Promise<void> {
     const channel = await connection.createConfirmChannel();
 
     try {
-      await channel.assertQueue(settings.queue, {
-        durable: JOB_QUEUE_OPTIONS.durable,
-      });
+      await assertJobQueueTopology(channel, settings);
 
       await new Promise<void>((resolve, reject) => {
         channel.sendToQueue(

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { JOB_FAILURE_SIMULATION_MODES } from "@queuedesk/shared/job-options";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -13,6 +14,11 @@ export const jobOptionsSchema = z
       .int("Record count must be a whole number.")
       .min(1, "Record count must be at least 1.")
       .max(10000, "Record count must be at most 10,000."),
+    simulateFailure: z
+      .enum(JOB_FAILURE_SIMULATION_MODES, {
+        error: "Failure simulation must be transient or permanent.",
+      })
+      .optional(),
   })
   .strict();
 

@@ -208,7 +208,9 @@ export function JobDetailPanel({ jobId, onClear }: JobDetailPanelProps) {
               </pre>
             ) : (
               <p className="mt-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-4 text-sm text-slate-500">
-                No result yet. The job is still pending or processing.
+                {job.status === "FAILED"
+                  ? "No result was produced because the job failed."
+                  : "No result yet. The job is still pending or processing."}
               </p>
             )}
           </div>

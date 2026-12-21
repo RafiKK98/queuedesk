@@ -26,6 +26,21 @@ describe("createJobSchema", () => {
     }
   });
 
+  it.each(["transient", "permanent"] as const)(
+    "accepts the optional %s failure simulation mode",
+    (simulateFailure) => {
+      const result = createJobSchema.safeParse({
+        name: "Failure simulation",
+        options: { recordCount: 10, simulateFailure },
+      });
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.options.simulateFailure).toBe(simulateFailure);
+      }
+    },
+  );
+
   it.each([
     ["empty name", { name: "", options: { recordCount: 10 } }],
     ["whitespace name", { name: "   ", options: { recordCount: 10 } }],
@@ -36,6 +51,10 @@ describe("createJobSchema", () => {
     ["fractional record count", { name: "Summary", options: { recordCount: 1.5 } }],
     ["record count over limit", { name: "Summary", options: { recordCount: 10001 } }],
     ["string record count", { name: "Summary", options: { recordCount: "250" } }],
+    [
+      "invalid failure simulation",
+      { name: "Summary", options: { recordCount: 10, simulateFailure: "always" } },
+    ],
     ["extra top-level field", { name: "Summary", options: { recordCount: 10 }, extra: true }],
     ["extra option field", { name: "Summary", options: { recordCount: 10, unsupported: true } }],
   ])("rejects %s", (_label, payload) => {

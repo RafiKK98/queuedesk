@@ -20,13 +20,16 @@ model Job {
   status       JobStatus @default(PENDING)
   input        Json
   result       Json?
-  errorMessage String?
-  attempts     Int       @default(0)
-  createdAt    DateTime  @default(now())
-  startedAt    DateTime?
-  completedAt  DateTime?
-  updatedAt    DateTime  @updatedAt
+  errorMessage     String?
+  attempts         Int       @default(0)
+  processingOwner  String?
+  leaseExpiresAt   DateTime?
+  createdAt        DateTime  @default(now())
+  startedAt        DateTime?
+  completedAt      DateTime?
+  updatedAt        DateTime  @updatedAt
 
   @@index([createdAt])
   @@index([status])
+  @@index([status, leaseExpiresAt])
 }

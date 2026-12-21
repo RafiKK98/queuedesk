@@ -1,4 +1,4 @@
-import type { ApiErrorResponse, JobDto, JobListResponse } from "@/lib/job-types";
+import type { ApiErrorResponse, JobDto, JobInput, JobListResponse } from "@/lib/job-types";
 
 export class ApiClientError extends Error {
   code: string;
@@ -52,10 +52,7 @@ export async function getJob(id: string): Promise<JobDto> {
   return parseResponse<JobDto>(response);
 }
 
-export async function createJob(input: {
-  name: string;
-  options: { recordCount: number };
-}): Promise<JobDto> {
+export async function createJob(input: { name: string; options: JobInput }): Promise<JobDto> {
   const response = await fetch("/api/jobs", {
     method: "POST",
     headers: {

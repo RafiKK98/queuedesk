@@ -24,7 +24,7 @@ function jsonRequest(body: unknown) {
 
 async function createJobThroughApi(payload: {
   name: string;
-  options: { recordCount: number };
+  options: { recordCount: number; simulateFailure?: "transient" | "permanent" };
 }): Promise<JobDto> {
   const response = await createJob(jsonRequest(payload));
   expect(response.status).toBe(201);
@@ -74,6 +74,18 @@ describe("POST /api/jobs", () => {
     expect(storedJob?.status).toBe("PENDING");
     expect(storedJob?.input).toEqual({ recordCount: 250 });
     expect(publishJobMock).toHaveBeenCalledTimes(1);
+    expect(publishJobMock).toHaveBeenCalledWith(job.id);
+  });
+
+  it("persists an optional failure simulation option in job input", async () => {
+    const job = await createJobThroughApi({
+      name: "Simulated failure job",
+      options: { recordCount: 10, simulateFailure: "transient" },
+    });
+
+    expect(job.input).toEqual({ recordCount: 10, simulateFailure: "transient" });
+    const storedJob = await getPrisma().job.findUnique({ where: { id: job.id } });
+    expect(storedJob?.input).toEqual({ recordCount: 10, simulateFailure: "transient" });
     expect(publishJobMock).toHaveBeenCalledWith(job.id);
   });
 

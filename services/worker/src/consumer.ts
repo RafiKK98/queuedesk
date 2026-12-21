@@ -1,9 +1,10 @@
-import type { Channel, ConsumeMessage } from "amqplib";
+import type { ConfirmChannel, ConsumeMessage } from "amqplib";
 import { jobMessageSchema } from "@queuedesk/shared/job-message";
 import {
+  assertJobQueueTopology,
   JOB_CONSUMER_OPTIONS,
   JOB_CONSUMER_PREFETCH,
-  JOB_QUEUE_OPTIONS,
+  JOB_PUBLISH_OPTIONS,
 } from "@queuedesk/shared/rabbitmq";
 import { getErrorMessage } from "./errors";
 import type { WorkerLogger } from "./logger";
@@ -12,13 +13,15 @@ import type { ProcessJobResult } from "./processor";
 export type JobProcessor = (jobId: string) => Promise<ProcessJobResult>;
 
 type MessageHandlerDependencies = {
-  channel: Channel;
+  channel: ConfirmChannel;
+  retryQueue: string;
   processJob: JobProcessor;
   logger: WorkerLogger;
 };
 
 type ConsumerDependencies = MessageHandlerDependencies & {
   queue: string;
+  dlq: string;
   prefetch?: number;
 };
 
@@ -26,8 +29,8 @@ export type RunningConsumer = {
   stop: () => Promise<void>;
 };
 
-function rejectWithoutRequeue(
-  channel: Channel,
+function deadLetterMessage(
+  channel: ConfirmChannel,
   message: ConsumeMessage,
   logger: WorkerLogger,
   reason: string,
@@ -41,14 +44,50 @@ function rejectWithoutRequeue(
   try {
     channel.nack(message, false, false);
   } catch (error) {
-    logger.error("Failed to reject malformed job message", {
+    logger.error("Failed to dead-letter job message", {
       deliveryTag: message.fields.deliveryTag,
       error: getErrorMessage(error),
     });
   }
 }
 
-export function createMessageHandler({ channel, processJob, logger }: MessageHandlerDependencies) {
+function publishToRetryQueue(
+  channel: ConfirmChannel,
+  retryQueue: string,
+  message: ConsumeMessage,
+  jobId: string,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    try {
+      channel.sendToQueue(
+        retryQueue,
+        message.content,
+        {
+          ...JOB_PUBLISH_OPTIONS,
+          messageId: jobId,
+          appId: "queuedesk-worker",
+        },
+        (error) => {
+          if (error) {
+            reject(error);
+            return;
+          }
+
+          resolve();
+        },
+      );
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+export function createMessageHandler({
+  channel,
+  retryQueue,
+  processJob,
+  logger,
+}: MessageHandlerDependencies) {
   return async (message: ConsumeMessage): Promise<void> => {
     const deliveryTag = message.fields.deliveryTag;
     let payload: unknown;
@@ -56,11 +95,11 @@ export function createMessageHandler({ channel, processJob, logger }: MessageHan
     try {
       payload = JSON.parse(message.content.toString("utf8"));
     } catch {
-      rejectWithoutRequeue(
+      deadLetterMessage(
         channel,
         message,
         logger,
-        "Discarding job message with invalid JSON",
+        "Dead-lettering job message with invalid JSON",
         {},
       );
       return;
@@ -69,11 +108,11 @@ export function createMessageHandler({ channel, processJob, logger }: MessageHan
     const parsed = jobMessageSchema.safeParse(payload);
 
     if (!parsed.success) {
-      rejectWithoutRequeue(
+      deadLetterMessage(
         channel,
         message,
         logger,
-        "Discarding job message that does not match the contract",
+        "Dead-lettering job message that does not match the contract",
         {
           issues: parsed.error.issues.map((issue) => issue.message),
         },
@@ -83,32 +122,112 @@ export function createMessageHandler({ channel, processJob, logger }: MessageHan
 
     const { jobId, version } = parsed.data;
 
+    async function scheduleRetry(context: Record<string, unknown>): Promise<void> {
+      logger.info("Publishing job message to retry queue", {
+        jobId,
+        deliveryTag,
+        retryQueue,
+        ...context,
+      });
+
+      try {
+        await publishToRetryQueue(channel, retryQueue, message, jobId);
+      } catch (error) {
+        logger.error("Failed to publish job message to retry queue; requeueing original", {
+          jobId,
+          deliveryTag,
+          error: getErrorMessage(error),
+        });
+
+        try {
+          channel.nack(message, false, true);
+        } catch (nackError) {
+          logger.error("Failed to requeue job message after retry publish failure", {
+            jobId,
+            deliveryTag,
+            error: getErrorMessage(nackError),
+          });
+        }
+        return;
+      }
+
+      try {
+        channel.ack(message);
+        logger.info("Scheduled job message for retry", {
+          jobId,
+          deliveryTag,
+          retryQueue,
+          ...context,
+        });
+      } catch (error) {
+        logger.error("Failed to acknowledge job message after scheduling retry", {
+          jobId,
+          deliveryTag,
+          error: getErrorMessage(error),
+        });
+      }
+    }
+
     try {
       logger.info("Received job message", { jobId, deliveryTag, messageVersion: version });
       const result = await processJob(jobId);
-      channel.ack(message);
-      logger.info("Acknowledged job message", {
-        jobId,
-        deliveryTag,
-        outcome: result.outcome,
-        status: result.status,
-      });
+
+      if (result.outcome === "retrying" || result.outcome === "deferred") {
+        await scheduleRetry({
+          outcome: result.outcome,
+          status: result.status,
+          attempts: result.attempts,
+          maxAttempts: result.maxAttempts,
+        });
+        return;
+      }
+
+      if (result.outcome === "failed") {
+        logger.warn("Dead-lettering message for terminally failed job", {
+          jobId,
+          deliveryTag,
+          status: result.status,
+          attempts: result.attempts,
+          maxAttempts: result.maxAttempts,
+        });
+
+        try {
+          channel.nack(message, false, false);
+        } catch (error) {
+          logger.error("Failed to dead-letter terminally failed job message", {
+            jobId,
+            deliveryTag,
+            error: getErrorMessage(error),
+          });
+        }
+        return;
+      }
+
+      try {
+        channel.ack(message);
+        logger.info("Acknowledged job message", {
+          jobId,
+          deliveryTag,
+          outcome: result.outcome,
+          status: result.status,
+          attempts: result.attempts,
+          maxAttempts: result.maxAttempts,
+        });
+      } catch (error) {
+        logger.error("Failed to acknowledge job message", {
+          jobId,
+          deliveryTag,
+          error: getErrorMessage(error),
+        });
+      }
     } catch (error) {
-      logger.error("Job message handling failed; requeueing message", {
+      logger.error("Job message handling threw; scheduling retry", {
         jobId,
         deliveryTag,
         error: getErrorMessage(error),
       });
 
-      try {
-        channel.nack(message, false, true);
-      } catch (nackError) {
-        logger.error("Failed to requeue job message", {
-          jobId,
-          deliveryTag,
-          error: getErrorMessage(nackError),
-        });
-      }
+      await scheduleRetry({ outcome: "exception" });
     }
   };
 }
@@ -116,14 +235,16 @@ export function createMessageHandler({ channel, processJob, logger }: MessageHan
 export async function startConsumer({
   channel,
   queue,
+  retryQueue,
+  dlq,
   prefetch = JOB_CONSUMER_PREFETCH,
   processJob,
   logger,
 }: ConsumerDependencies): Promise<RunningConsumer> {
-  await channel.assertQueue(queue, { ...JOB_QUEUE_OPTIONS });
+  await assertJobQueueTopology(channel, { queue, retryQueue, dlq });
   await channel.prefetch(prefetch);
 
-  const handleMessage = createMessageHandler({ channel, processJob, logger });
+  const handleMessage = createMessageHandler({ channel, retryQueue, processJob, logger });
   const inFlight = new Set<Promise<void>>();
   let stopping = false;
 
@@ -163,7 +284,13 @@ export async function startConsumer({
     { ...JOB_CONSUMER_OPTIONS },
   );
 
-  logger.info("Worker consumer started", { queue, prefetch, consumerTag });
+  logger.info("Worker consumer started", {
+    queue,
+    retryQueue,
+    dlq,
+    prefetch,
+    consumerTag,
+  });
 
   let stopped = false;
 

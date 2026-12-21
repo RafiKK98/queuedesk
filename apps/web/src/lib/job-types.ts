@@ -1,12 +1,12 @@
+import type { JobInput as SharedJobInput } from "@queuedesk/shared/job-options";
+
 export const JOB_STATUSES = ["PENDING", "PROCESSING", "COMPLETED", "FAILED"] as const;
 
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
 export type JobStatusCounts = Record<JobStatus, number>;
 
-export type JobInput = {
-  recordCount: number;
-};
+export type JobInput = SharedJobInput;
 
 export type JobDto = {
   id: string;

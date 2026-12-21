@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./job-message": "./src/job-message.ts",
+    "./job-options": "./src/job-options.ts",
     "./rabbitmq": "./src/rabbitmq.ts",
     "./prisma": "./src/prisma.ts"
   },

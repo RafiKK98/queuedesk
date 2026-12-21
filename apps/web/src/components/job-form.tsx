@@ -1,5 +1,6 @@
 "use client";
 
+import type { JobFailureSimulationMode } from "@queuedesk/shared/job-options";
 import { type FormEvent, useState } from "react";
 import { ApiClientError, createJob, getErrorMessage } from "@/lib/jobs-api";
 import type { JobDto } from "@/lib/job-types";
@@ -9,11 +10,13 @@ const DEFAULT_RECORD_COUNT = "250";
 type FieldErrors = {
   name?: string;
   recordCount?: string;
+  simulateFailure?: string;
 };
 
 export function JobForm({ onCreated }: { onCreated: (job: JobDto) => void }) {
   const [name, setName] = useState("");
   const [recordCount, setRecordCount] = useState(DEFAULT_RECORD_COUNT);
+  const [simulateFailure, setSimulateFailure] = useState<"" | JobFailureSimulationMode>("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -59,11 +62,15 @@ export function JobForm({ onCreated }: { onCreated: (job: JobDto) => void }) {
     try {
       const job = await createJob({
         name: name.trim(),
-        options: { recordCount: Number(recordCount) },
+        options: {
+          recordCount: Number(recordCount),
+          ...(simulateFailure ? { simulateFailure } : {}),
+        },
       });
 
       setName("");
       setRecordCount(DEFAULT_RECORD_COUNT);
+      setSimulateFailure("");
       setFieldErrors({});
       setSuccessMessage("Job queued for background processing.");
       onCreated(job);
@@ -72,6 +79,7 @@ export function JobForm({ onCreated }: { onCreated: (job: JobDto) => void }) {
         setFieldErrors({
           name: error.details.name?.[0],
           recordCount: error.details["options.recordCount"]?.[0] ?? error.details.options?.[0],
+          simulateFailure: error.details["options.simulateFailure"]?.[0],
         });
       }
 
@@ -172,6 +180,46 @@ export function JobForm({ onCreated }: { onCreated: (job: JobDto) => void }) {
           >
             {isSubmitting ? "Submitting..." : "Submit job"}
           </button>
+        </div>
+
+        <div className="sm:col-span-3">
+          <label
+            htmlFor="job-failure-simulation"
+            className="block text-sm font-medium text-slate-700"
+          >
+            Failure simulation (optional)
+          </label>
+          <select
+            id="job-failure-simulation"
+            name="simulateFailure"
+            value={simulateFailure}
+            onChange={(event) => {
+              setSimulateFailure(event.target.value as "" | JobFailureSimulationMode);
+              setFieldErrors((previous) => ({ ...previous, simulateFailure: undefined }));
+              setFormError(null);
+              setSuccessMessage(null);
+            }}
+            aria-invalid={Boolean(fieldErrors.simulateFailure)}
+            aria-describedby={
+              fieldErrors.simulateFailure
+                ? "job-failure-simulation-error"
+                : "job-failure-simulation-help"
+            }
+            className="mt-1.5 block w-full max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 shadow-sm outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 aria-[invalid=true]:border-rose-400"
+          >
+            <option value="">None — process normally</option>
+            <option value="transient">Transient — fail once, then succeed on retry</option>
+            <option value="permanent">Permanent — fail every attempt until the retry limit</option>
+          </select>
+          {fieldErrors.simulateFailure ? (
+            <p id="job-failure-simulation-error" className="mt-1.5 text-sm text-rose-600">
+              {fieldErrors.simulateFailure}
+            </p>
+          ) : (
+            <p id="job-failure-simulation-help" className="mt-1.5 text-xs text-slate-500">
+              For exercising retries, attempt limits, and the dead-letter queue in development.
+            </p>
+          )}
         </div>
       </form>
 
