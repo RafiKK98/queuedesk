@@ -14,7 +14,8 @@ pipeline {
                 script {
                     env.GIT_COMMIT_SHA = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
                     env.GIT_COMMIT_SHORT = sh(returnStdout: true, script: 'git rev-parse --short HEAD').trim()
-                    echo "Checking out branch ${env.BRANCH_NAME:-main} at commit ${env.GIT_COMMIT_SHA}"
+                    def branchName = env.BRANCH_NAME ?: 'main'
+                    echo "Checking out branch ${branchName} at commit ${env.GIT_COMMIT_SHA}"
                 }
             }
         }
