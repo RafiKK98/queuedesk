@@ -135,6 +135,10 @@ describe("POST /api/jobs", () => {
     ["missing options", { name: "Summary" }],
     ["zero record count", { name: "Summary", options: { recordCount: 0 } }],
     ["over limit", { name: "Summary", options: { recordCount: 10001 } }],
+    [
+      "invalid failure simulation",
+      { name: "Summary", options: { recordCount: 10, simulateFailure: "always" } },
+    ],
     ["extra field", { name: "Summary", options: { recordCount: 10 }, extra: true }],
   ])("rejects invalid input: %s", async (_label, payload) => {
     const response = await createJob(jsonRequest(payload));

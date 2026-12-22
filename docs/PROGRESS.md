@@ -1,5 +1,131 @@
 # QueueDesk Progress
 
+## M6 — Testing, polish, and resume readiness (completed)
+
+### Completed work
+
+- Added `scripts/smoke-test.ts` and root `bun run smoke`:
+  - Submits three jobs through the live HTTP API and polls `GET /api/jobs/[id]` until terminal state.
+  - Verifies a normal 12-record job (`COMPLETED`, attempt 1), a transient-failure 8-record job (`COMPLETED`, attempt 2 after the retry TTL), and a permanent-failure 5-record job (`FAILED`, attempt 3, maximum-attempts message, null result, DLQ delivery).
+  - Validates report name, record count, currency, summary numeric fields, and result row count for completed jobs.
+  - Supports `SMOKE_BASE_URL`, `SMOKE_TIMEOUT_MS`, `SMOKE_POLL_INTERVAL_MS`, and `SMOKE_MAX_ATTEMPTS`; leaves its jobs/DLQ message for inspection because the API intentionally has no delete endpoint.
+- Added focused test coverage while preserving the existing suites:
+  - API route validation now explicitly rejects an invalid `simulateFailure` value through the HTTP route.
+  - Worker processor test verifies a `PENDING` job already at the attempt limit becomes `FAILED` without invoking report generation.
+  - Final suite count: 98 tests across 11 files — web 36, shared 16, worker 46.
+- Polished dashboard loading, empty, error, and accessibility states:
+  - Replaced the outdated M0/M1 empty-state copy with instructions for submitting a job and watching live updates.
+  - Added animated loading skeletons with `role="status"`, `sr-only` text, and live-region count status in the job list and detail panel.
+  - Added a clear initial-load error heading and preserved retry banners for refresh failures; job detail refresh errors now also include a Retry button.
+  - Added selected-row state, `aria-pressed`, and `aria-controls` wiring between job buttons and the detail panel; added `aria-busy`, `required`, and explicit `aria-label` for result JSON; preserved responsive layout.
+- Added a Mermaid architecture diagram, dashboard and RabbitMQ management UI screenshots, README smoke-test/Jenkins/testing/known-limitations sections, and updated the README status and repository layout for M5/M6.
+- Extended `Jenkinsfile` from 9 to 10 stages with an isolated full-stack smoke stage:
+  - Runs a temporary Compose project `queuedesk-ci-smoke` on alternate host ports (`3100`, `5434`, `5673`, `15673`) so it does not collide with the developer stack.
+  - Waits for healthy `web` and `worker`, runs `bun run smoke` against `host.docker.internal:3100`, and removes its containers/volumes and local smoke images in an exit trap.
+  - Removed the unsafe global `docker system prune -f --filter "until=24h"` from the `post` section; no unrelated Docker resources are deleted.
+  - Serialized builds with `disableConcurrentBuilds()` so overlapping Poll SCM detections cannot share a workspace or temporary smoke stack.
+- Updated the Jenkins image and repository line-ending policy:
+  - `infra/jenkins/Dockerfile` now installs `docker-compose-plugin` alongside the Docker CLI and Buildx plugin, and stage 2 prints `docker compose version`; the first M6 Jenkins run failed because the old image lacked the Compose subcommand.
+  - Added `.gitattributes` (`* text=auto eol=lf`, `*.png binary`) so a fresh Windows clone with `core.autocrlf=true` keeps LF endings and passes `bun run format:check`.
+- Adjusted Jenkins init/Compose defaults:
+  - `01-trigger-build.groovy` now schedules only an initial build when the job has no previous builds; subsequent runs are triggered by Poll SCM on `main`.
+  - `infra/jenkins/compose.yaml` defaults `JENKINS_REPO_URL` to `/workspace/queuedesk`, matching `infra/jenkins/.env.example`.
+- Captured committed evidence under `docs/screenshots/`:
+  - `dashboard.png` shows completed, retried, and failed jobs plus the form, status cards, and detail panel.
+  - `rabbitmq-management.png` shows the three durable queues and the permanent-failure DLQ message.
+
+### Commands run
+
+| Command                                                   | Result                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bun install --frozen-lockfile`                           | Passed; checked 516 installs across 629 packages with no changes and regenerated the Prisma client.                                                                                                                                                                                                                                                                                                                                        |
+| `bun run lint`                                            | Passed with no ESLint errors across web, shared, and worker (same harmless Next.js config warnings for non-Next workspaces).                                                                                                                                                                                                                                                                                                               |
+| `bun run typecheck`                                       | Passed for web, shared, and worker with no TypeScript errors.                                                                                                                                                                                                                                                                                                                                                                              |
+| `bun run test`                                            | Passed; 11 test files / 98 tests total: web 36, shared 16, worker 46.                                                                                                                                                                                                                                                                                                                                                                      |
+| `bun run format` / `bun run format:check`                 | Repository formatted; final formatting check passed.                                                                                                                                                                                                                                                                                                                                                                                       |
+| `bun run build`                                           | Passed; Next.js `16.5.3` webpack production build compiled `/`, `/api/jobs`, and `/api/jobs/[id]` under Bun.                                                                                                                                                                                                                                                                                                                               |
+| `docker compose up --build -d`                            | Rebuilt web/worker/migrate with the M6 UI changes; `db`, `rabbitmq`, `web`, and `worker` became healthy and `migrate` exited `0`.                                                                                                                                                                                                                                                                                                          |
+| `bun run smoke`                                           | Passed against the running Compose stack: `Quarterly sales report` completed in 1 attempt, `Transient retry report` completed in 2 attempts, and `Permanent failure report` failed after 3 attempts.                                                                                                                                                                                                                                       |
+| RabbitMQ queue inspection (`rabbitmqctl list_queues ...`) | Confirmed `report-jobs` had 0 messages/1 consumer, `report-jobs-retry` had 0 messages, and `report-jobs-dlq` had exactly 1 persistent message after the smoke run.                                                                                                                                                                                                                                                                         |
+| Headless Chrome screenshots                               | Captured `docs/screenshots/dashboard.png` (1440×1200) and authenticated `docs/screenshots/rabbitmq-management.png` (1440×1000) from the live stack.                                                                                                                                                                                                                                                                                        |
+| Jenkins rebuild + Poll SCM builds #16/#17                 | Rebuilt the Jenkins image with the Compose plugin; Poll SCM automatically detected commits `76f2d95` and `cce528d`. Both builds passed all 10 stages, including lint, typecheck, 98 tests, web build, both image builds, and the isolated Compose smoke test.                                                                                                                                                                              |
+| Clean-checkout static verification                        | Fresh clone of `cce528d` with `.env.example` copied to `.env`; `bun install --frozen-lockfile` installed 510 packages and generated Prisma Client, and `lint`, `typecheck`, `test` (11 files / 98 tests), `format:check`, and `build` all passed.                                                                                                                                                                                          |
+| Clean-checkout full-stack smoke                           | In the same clone, `docker compose -p queuedesk-clean-check up --build -d` on alternate ports `3200`/`5435`/`5674`/`15674` brought `web` and `worker` to healthy with `migrate` exiting `0`; `bun run smoke` verified normal (1 attempt), retried (2 attempts), and permanent-failure (3 attempts) jobs. The temporary project, volumes, network, and images were removed afterward; the developer stack and named volumes were untouched. |
+
+### Acceptance criteria status
+
+- All checks pass locally and in Jenkins — **Passed**: local lint/typecheck/test/format/build and clean-checkout checks passed; Poll SCM-triggered Jenkins builds #16 and #17 passed all 10 stages, including the isolated smoke test (see the Jenkins verification row above).
+- A reviewer can run the project by following the README — **Passed**: a fresh clone followed the documented `.env.example`, install, checks, and clean Compose smoke flow on alternate ports; the clean stack and its volumes were removed without touching the developer stack (see the clean-checkout rows above). `.gitattributes` keeps Prettier's LF requirement stable on Windows clones.
+- The README explains the message lifecycle and failure handling — **Passed**: architecture diagram, processing flow, retry/DLQ/lease behavior, failure simulation, crash windows, environment variables, commands, Jenkins pipeline, troubleshooting, and known limitations are documented.
+- Screenshots and architecture diagram are included — **Passed**: Mermaid architecture diagram and both PNG captures are committed under `docs/`.
+- The user can demonstrate one successful job and one failed/retried job — **Passed**: `bun run smoke` creates and verifies all three scenarios; the dashboard screenshot shows the resulting `COMPLETED` and `FAILED` jobs, and the RabbitMQ screenshot shows the DLQ message.
+
+### Decisions
+
+- Kept the existing extensive M2–M5 test suites and added only edge cases that were not already covered (route-level invalid simulation and exhausted `PENDING` attempts) rather than duplicating lifecycle tests.
+- Made the smoke test HTTP-only so it works the same against local `bun run dev` + worker processes and against the full Compose stack, and made Jenkins run it in a disposable Compose project with alternate ports to avoid touching the developer's named volumes.
+- Removed the global Docker prune from Jenkins instead of narrowing it with broad filters; the smoke stage cleans only its own explicitly named project resources and images, while CI-built images remain tagged by commit SHA and `latest`.
+- Kept the M5 Jenkins local-learning trigger model (Poll SCM against a mounted repository) and documented the GitHub webhook limitation rather than pretending a localhost Jenkins can receive GitHub webhooks without a public endpoint.
+- Updated the dashboard incrementally without new runtime dependencies or a visual redesign, keeping the existing installation/validation model.
+- Added `docker-compose-plugin` to the Jenkins image and `disableConcurrentBuilds()` to the Pipeline after the first M6 CI attempt exposed a missing Compose subcommand and overlapping SCM-triggered builds; clean-clone formatting also exposed CRLF conversion on Windows, fixed with `.gitattributes`.
+
+### Known limitations
+
+- No committed browser end-to-end or visual-regression test suite; screenshots are static captures from headless Chrome and live behavior is verified by the smoke test plus API/worker tests.
+- The Jenkins smoke stage uses fixed alternate host ports (`3100`, `5434`, `5673`, `15673`); a port conflict requires stopping a leftover smoke project or changing the stage variables. Remote GitHub webhook triggering, deployment, registry publishing, and hardened CI isolation are out of scope.
+- The smoke test intentionally leaves demo rows and one DLQ message in the target deployment; reset volumes with `docker compose down -v` only when a full data reset is intended.
+- Local-development credentials remain documented placeholders; the stack still has no application authentication, TLS, backup automation, or secrets manager.
+
+### Next milestone
+
+None — the project plan is complete through M6.
+
+## M5 — Jenkins CI pipeline (completed)
+
+### Completed work
+
+- Added a separate local Jenkins Compose project under `infra/jenkins/`:
+  - `Dockerfile` starts from pinned `jenkins/jenkins:2.580.3-jdk21`, copies the pinned `oven/bun:1.4.5` binary, installs the Docker CLI, Buildx, and Compose plugins (Compose added in M6), and installs only the direct plugins in `plugins.txt` (`git`, `workflow-aggregator`, `credentials-binding`, `github`, `pipeline-stage-view`; transitive dependencies resolved by `jenkins-plugin-cli`).
+  - `compose.yaml` uses project name `queuedesk-jenkins`, named volume `queuedesk_jenkins_home`, loopback port `127.0.0.1:8080`, `/var/run/docker.sock` (with `group_add: ["0"]` for socket access), a read-only repository bind mount at `/workspace/queuedesk`, and `host.docker.internal` for the test database.
+  - `init.groovy.d/00-queuedesk-init.groovy` creates the local admin security realm, stores `queuedesk-database-url` as a Jenkins string credential, and creates Pipeline job `queuedesk-ci` with lightweight SCM checkout from `main`, `Jenkinsfile`, and Poll SCM every minute.
+  - `init.groovy.d/02-git-safe.groovy` and the Dockerfile configure Git safe directories for the mounted checkout; `JAVA_OPTS` enables `ALLOW_LOCAL_CHECKOUT`.
+- Added root `Jenkinsfile` with stages for checkout, runtime info, frozen dependency install, lint, typecheck, credentialed tests, application build, Docker image builds, (M6) isolated end-to-end smoke, and post-build summary. Build history is capped at 10 and timeout at 30 minutes.
+- Added `.env.example` for Jenkins admin/DB/repo settings; local `infra/jenkins/.env` is ignored by Git. No credentials are stored in `Jenkinsfile` or tracked files.
+- Resolved local setup issues during M5: Jenkins XML trigger compatibility (switched to programmatic job creation), unsupported `ansiColor` option, Groovy branch interpolation, credential creation, local Git safe directories/checkout, and `host.docker.internal` database connectivity.
+- Documented Jenkins setup, stages, credentials, local socket security caution, triggering, troubleshooting, and limitations in the README (refined in M6).
+
+### Commands run
+
+| Command                                                                                    | Result                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docker compose -f infra/jenkins/compose.yaml --env-file infra/jenkins/.env up --build -d` | Built the pinned Jenkins image with Bun/Docker CLI/plugins and started Jenkins with its named home volume; init scripts configured admin, credential, and Pipeline job. |
+| Jenkins build `#4` (M5 implementation)                                                     | Passed all 9 M5 stages: frozen install, lint, typecheck, 96 tests, Next.js build, and both Docker image builds (`queuedesk-web`, `queuedesk-worker`).                   |
+
+### Acceptance criteria status
+
+- A commit pushed to the repository triggers the Jenkins pipeline — **Passed for the local setup**: Poll SCM polls the mounted `main` repository every minute and automatically triggered M6 builds #16 and #17 (see the M6 Jenkins verification row above). Remote GitHub webhook delivery requires a public Jenkins URL and is documented as a limitation.
+- A failing test or lint check makes the pipeline fail — **Implemented**: lint, typecheck, test, build, image-build, and smoke are direct shell steps whose non-zero exits fail their stage and the build; the pipeline was verified on the successful path. (Not separately induced with a throwaway failing commit.)
+- A successful run builds both application images — **Passed**: Jenkins build `#4` built `queuedesk-web` and `queuedesk-worker`; M6 builds #16 and #17 also built both.
+- The pipeline can be explained stage by stage — **Passed**: README documents each stage and plugin purpose.
+- Jenkins credentials, if any, are stored in Jenkins Credentials, not source control — **Passed**: `queuedesk-database-url` is created and stored in Jenkins Credentials; `JENKINS_ADMIN_PASSWORD`/`JENKINS_DATABASE_URL` come from the ignored local env file and are only injected into Jenkins.
+
+### Decisions
+
+- Used a separate Compose project so Jenkins can be started/stopped independently from the application stack while still learning Docker-socket-based CI access.
+- Used programmatic Groovy job creation and a credential ID rather than XML job configuration or credentials in the Jenkinsfile.
+- Used Poll SCM against a read-only local bind mount because a local Jenkins instance cannot receive GitHub webhooks without a public endpoint; GitHub integration remains documented rather than simulated.
+- Used Jenkins Credentials binding only around the test stage so the database URL is not exposed to other stages; smoke stage creates its own isolated Compose database so it does not depend on or modify the developer's application data.
+
+### Known limitations
+
+- Docker socket access grants the Jenkins container host-level Docker privileges; this is a local-learning setup, not a hardened production CI architecture.
+- No remote GitHub webhook, multi-agent build, artifact publishing, registry push, vulnerability scan, or deployment stage is configured.
+- The pipeline tests never hold the database URL outside the test stage, but the local admin password and database URL are still plain environment values in the ignored `infra/jenkins/.env`.
+
+### Next milestone
+
+M6 — Testing, polish, and resume readiness (completed; see the M6 section above).
+
 ## M4 — Dockerization and production-like Compose stack (completed)
 
 ### Completed work
@@ -79,7 +205,7 @@
 
 ### Next milestone
 
-M5 — Jenkins CI/CD pipeline (not started).
+M5 — Jenkins CI pipeline (completed; see the M5 section above).
 
 ## M3 — Failure handling and reliability (completed)
 

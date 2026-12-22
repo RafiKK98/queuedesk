@@ -17,6 +17,7 @@
     "lint": "bun run --cwd apps/web lint && bun run --cwd packages/shared lint && bun run --cwd services/worker lint",
     "typecheck": "bun run --cwd apps/web typecheck && bun run --cwd packages/shared typecheck && bun run --cwd services/worker typecheck",
     "test": "bun run --cwd apps/web test && bun run --cwd packages/shared test && bun run --cwd services/worker test",
+    "smoke": "bun scripts/smoke-test.ts",
     "format": "bun node_modules/prettier/bin/prettier.cjs --write .",
     "format:check": "bun node_modules/prettier/bin/prettier.cjs --check .",
     "db:generate": "bunx --bun prisma generate",

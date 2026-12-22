@@ -2,11 +2,11 @@
 
 QueueDesk is a small asynchronous job processing dashboard. Users submit report-generation jobs, follow their status, and inspect the result when processing completes.
 
-The project is being built milestone by milestone with Bun, Next.js App Router, TypeScript, Tailwind CSS, PostgreSQL, Prisma, RabbitMQ, Docker Compose, and Jenkins. See [QUEUEDESK_PROJECT_PLAN.md](QUEUEDESK_PROJECT_PLAN.md) for the full project plan and [docs/PROGRESS.md](docs/PROGRESS.md) for milestone progress.
+The project was built milestone by milestone with Bun, Next.js App Router, TypeScript, Tailwind CSS, PostgreSQL, Prisma, RabbitMQ, Docker Compose, and Jenkins. All milestones M0–M6 are complete. See [QUEUEDESK_PROJECT_PLAN.md](QUEUEDESK_PROJECT_PLAN.md) for the full project plan and [docs/PROGRESS.md](docs/PROGRESS.md) for milestone progress and verification evidence.
 
 ## Current status
 
-**M0 — Project foundation**, **M1 — PostgreSQL and job CRUD**, **M2 — RabbitMQ producer and worker**, **M3 — Failure handling and reliability**, and **M4 — Dockerization and production-like Compose stack** are complete.
+**M0 — Project foundation**, **M1 — PostgreSQL and job CRUD**, **M2 — RabbitMQ producer and worker**, **M3 — Failure handling and reliability**, **M4 — Dockerization and production-like Compose stack**, **M5 — Jenkins CI pipeline**, and **M6 — Testing, polish, and resume readiness** are complete.
 
 - The Bun workspace, Next.js dashboard, and standalone Bun worker are runnable locally and in production-oriented containers.
 - PostgreSQL, RabbitMQ, the web app, the worker, and a one-shot migration service run together in Docker Compose with persistent named volumes, health checks, and dependency ordering.
@@ -15,9 +15,38 @@ The project is being built milestone by milestone with Bun, Next.js App Router, 
 - The worker consumes messages manually, generates deterministic sample reports, and updates job state and results in PostgreSQL.
 - Retryable failures move through a TTL retry queue, exhausted or non-retryable failures become `FAILED` and reach a dead-letter queue, and stale `PROCESSING` work is recovered using bounded processing leases.
 - The worker automatically reconnects to RabbitMQ and gracefully drains in-flight work on shutdown.
-- The dashboard polls job status, displays completed report results and failure messages, and offers an optional failure-simulation selector for development.
+- The dashboard polls job status, displays completed report results and failure messages, has dedicated loading/empty/error states, and offers an optional failure-simulation selector for development.
+- A local Jenkins pipeline installs dependencies with `--frozen-lockfile`, runs lint/typecheck/tests, builds the web app and both Docker images, and runs a full-stack end-to-end smoke test.
+- `bun run smoke` verifies a successful job, a transient failure that succeeds on retry, and a permanent failure that reaches the DLQ against a running deployment.
 
-Job messages are versioned and contain only the job ID; PostgreSQL remains the source of truth for job state. Delivery is at-least-once with retry, recovery, and idempotency safeguards, not exactly-once. Jenkins automation is planned for M5.
+Job messages are versioned and contain only the job ID; PostgreSQL remains the source of truth for job state. Delivery is at-least-once with retry, recovery, and idempotency safeguards, not exactly-once. See [RabbitMQ and job processing](#rabbitmq-and-job-processing) for the full lifecycle, failure handling, and crash-window details.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser["Browser dashboard"] -->|"HTTP / JSON"| Web["Next.js web app<br/>UI + API routes"]
+  Web -->|"Prisma: create / read jobs"| DB[("PostgreSQL<br/>source of truth")]
+  Web -->|"publish v1 job message<br/>(publisher confirm)"| Queue["RabbitMQ<br/>report-jobs"]
+  Queue -->|"consume, prefetch 1, manual ack"| Worker["Bun worker"]
+  Worker -->|"claim, complete, fail<br/>(conditional updates)"| DB
+  Worker -->|"retrying / deferred<br/>confirmed publish"| Retry["report-jobs-retry<br/>5s TTL"]
+  Retry -->|"TTL dead-letter<br/>back to main queue"| Queue
+  Worker -->|"terminal failure nack"| DLX["queuedesk.jobs.dlx"]
+  DLX --> DLQ["report-jobs-dlq"]
+  Jenkins["Jenkins pipeline<br/>local Docker socket"] -.->|"lint, typecheck, tests,<br/>web build, smoke test"| Web
+  Jenkins -.->|"build images"| Worker
+```
+
+The web app is stateless and returns immediately after creating a `PENDING` job and publishing its message. The worker is a separate process that can restart independently; PostgreSQL persists job state, retry attempts, processing leases, results, and errors, while RabbitMQ carries messages, retry delay, and dead letters. The Compose `migrate` service applies committed Prisma migrations once before `web` and `worker` start.
+
+## Screenshots
+
+The dashboard shows the submission form, status overview, job list, and selected job details in a responsive layout. The RabbitMQ management UI shows the durable main, retry, and dead-letter queues; in this capture the permanent-failure smoke job is visible in the DLQ.
+
+![QueueDesk dashboard with completed, retried, and failed jobs](docs/screenshots/dashboard.png)
+
+![RabbitMQ management UI showing report-jobs, report-jobs-retry, and a DLQ message](docs/screenshots/rabbitmq-management.png)
 
 ## Repository layout
 
@@ -27,9 +56,14 @@ queuedesk/
 ├── services/worker/          Standalone Bun worker, processor, Dockerfile, and tests
 ├── packages/shared/          Shared JobMessage contract, RabbitMQ settings, and Prisma client
 ├── prisma/                   Prisma schema and committed migrations
-├── docs/PROGRESS.md          Milestone log
+├── scripts/smoke-test.ts     End-to-end HTTP smoke test for normal, retry, and DLQ flows
+├── infra/jenkins/            Local Jenkins image, separate Compose stack, and init scripts
+├── docs/PROGRESS.md          Milestone log and verification evidence
+├── docs/screenshots/         Dashboard and RabbitMQ management UI captures
+├── Jenkinsfile               Root Jenkins Pipeline definition
 ├── compose.yaml              Full web/worker/migrate/PostgreSQL/RabbitMQ stack
 ├── .dockerignore             Shared Docker build-context exclusions
+├── .gitattributes            LF line endings for text files and binary PNG handling
 ├── prisma.config.ts          Prisma 7 configuration
 ├── .env.example              Local-development environment template
 └── package.json              Root Bun workspace and scripts
@@ -63,6 +97,14 @@ bun run worker:start
 
 Wait for both infrastructure containers to become healthy (`docker compose ps` should show `healthy` for `db` and `rabbitmq`) before applying migrations or starting the app and worker. Then open [http://localhost:3000](http://localhost:3000) to view the dashboard.
 
+With both the web app and worker running, verify the full flow from another terminal:
+
+```bash
+bun run smoke
+```
+
+The smoke test submits a normal job, a transient-retry job, and a permanent-failure job through the HTTP API and polls PostgreSQL-backed status until each reaches its expected terminal state. It requires the default `JOB_MAX_ATTEMPTS=3` (or `SMOKE_MAX_ATTEMPTS` set to the same value as the worker) and leaves the three jobs and one DLQ message in place so they can be inspected in the dashboard and RabbitMQ management UI.
+
 RabbitMQ's management UI is available at [http://localhost:15672](http://localhost:15672). The local-development defaults are username `queuedesk` and password `queuedesk_dev_password`; both come from `.env.example` and must be changed for any shared environment.
 
 The example environment publishes PostgreSQL on host port `5433` by default to avoid conflicting with a locally installed PostgreSQL server on `5432`, RabbitMQ AMQP on `5672`, and the management UI on `15672`. If a port is unavailable, change the matching Compose port variable and the related `DATABASE_URL` or `RABBITMQ_URL` in `.env`. Local `.env` files are ignored by Git and must never be committed.
@@ -71,7 +113,7 @@ The Next.js, Vitest, Prisma, and worker configurations load the root `.env` file
 
 ## Docker Compose full stack
 
-The M4 stack runs the complete application and infrastructure. Both application images start from the pinned `oven/bun:1.4.5-alpine` image, build from the repository root, use multi-stage builds, and run their application processes as the non-root `bun` user (UID/GID `1000`). The shared root `.dockerignore` excludes Git metadata, environment files, `node_modules`, Next.js build output, the generated Prisma client, tests, docs, infra, and local logs from the build context.
+The application Compose stack runs the complete application and infrastructure. Both application images start from the pinned `oven/bun:1.4.5-alpine` image, build from the repository root, use multi-stage builds, and run their application processes as the non-root `bun` user (UID/GID `1000`). The shared root `.dockerignore` excludes Git metadata, environment files, `node_modules`, Next.js build output, the generated Prisma client, tests, docs, infra, and local logs from the build context.
 
 Start from a clean checkout with documented Compose commands:
 
@@ -85,6 +127,14 @@ Wait until `db`, `rabbitmq`, `web`, and `worker` show `healthy`; `migrate` shoul
 ```bash
 curl http://127.0.0.1:3000/api/jobs
 ```
+
+Run the end-to-end smoke test against the running containers:
+
+```bash
+bun run smoke
+```
+
+`bun run smoke` uses the host-published web port (`SMOKE_BASE_URL`, default `http://127.0.0.1:3000`). The smoke jobs remain in PostgreSQL and the terminal-failure message remains in `report-jobs-dlq` unless you reset the volumes or delete them manually.
 
 Stop the stack without deleting data:
 
@@ -146,6 +196,7 @@ Run these from the repository root:
 | `bun run lint`         | Lint the web, shared, and worker workspaces with ESLint           |
 | `bun run typecheck`    | Type-check the web, shared, and worker workspaces with TypeScript |
 | `bun run test`         | Run all Vitest suites for the web, shared, and worker workspaces  |
+| `bun run smoke`        | Run the end-to-end HTTP smoke test against a running deployment   |
 | `bun run format`       | Format the repository with Prettier                               |
 | `bun run format:check` | Check formatting without writing changes                          |
 | `bun run db:generate`  | Regenerate the shared Prisma client                               |
@@ -156,6 +207,21 @@ Run these from the repository root:
 All scripts invoke their tools through Bun. Next.js runs in webpack mode with Tailwind CSS's PostCSS plugin because Turbopack's loader pool spawns Node.js; webpack mode keeps the local dev, build, start, and tests under Bun. The web server, worker, and build tooling run on Bun without a Node.js runtime fallback.
 
 The worker loads the root `.env` explicitly before connecting to PostgreSQL and RabbitMQ. Send `SIGINT` or `SIGTERM` (for example, `Ctrl+C`) to stop it gracefully: the consumer stops accepting deliveries, waits for in-flight work to finish, closes its RabbitMQ channel and connection, and disconnects Prisma.
+
+## Testing and verification
+
+- **Unit and integration tests:** `bun run test` runs 11 Vitest files / 98 tests across three workspaces:
+  - Web (36 tests): strict validation, publisher connection/confirm/cleanup behavior, and API route tests for creation, listing, detail lookup, validation failures, persisted failure simulation, and `JOB_ENQUEUE_FAILED` handling.
+  - Shared (16 tests): message contract validation, failure-simulation options, queue topology, distinct queue validation, and retry/DLQ settings.
+  - Worker (46 tests): report determinism, success, retries, terminal failure, attempt limits, non-retryable failures, duplicate/idempotent delivery, missing jobs, active and expired leases, crash recovery, manual ack/nack ordering, retry publishing confirmations, malformed messages, reconnects, heartbeat, config parsing, and shutdown draining.
+- The API and worker processor tests are integration tests against the PostgreSQL `db` service (start it with `docker compose up -d db`). RabbitMQ interactions are mocked at the boundary in unit tests; the real broker, web, worker, retry, and DLQ flow are covered by the live smoke test.
+- **End-to-end smoke test:** `bun run smoke` submits three jobs through `POST /api/jobs` and polls `GET /api/jobs/[id]`:
+  1. `Quarterly sales report` (12 records) must become `COMPLETED` on attempt 1 with a valid deterministic report.
+  2. `Transient retry report` (8 records, `simulateFailure: "transient"`) must become `COMPLETED` on attempt 2 after the retry queue delay.
+  3. `Permanent failure report` (5 records, `simulateFailure: "permanent"`) must become `FAILED` on attempt 3 with the maximum-attempts message and no result; the consumer nacks it to the DLQ.
+- Smoke configuration: `SMOKE_BASE_URL` (default `http://127.0.0.1:3000`), `SMOKE_TIMEOUT_MS` (default `45000` per job), `SMOKE_POLL_INTERVAL_MS` (default `1000`), and `SMOKE_MAX_ATTEMPTS` (default `3`, minimum `2`). The script assumes the worker runs with the same `JOB_MAX_ATTEMPTS`.
+- In Jenkins, the same smoke test runs against a temporary full Compose stack (`queuedesk-ci-smoke` project on ports `3100`, `5434`, `5673`, and `15673`), then that stack and its named volumes are removed. The developer's application stack and named volumes are not touched.
+- **Manual browser verification:** the committed screenshots in `docs/screenshots/` were captured from the running Compose stack with headless Chrome. There is no committed browser automation or visual-regression suite; UI behavior is supported by TypeScript/lint checks, the production build, live manual/smoke checks, and the API/worker suites.
 
 ## Database
 
@@ -234,6 +300,72 @@ The worker writes one JSON log object per line for startup, received messages, s
 
 Request validation is strict: `name` is trimmed and must be 1–100 characters; `options.recordCount` must be an integer from 1 to 10,000; and optional `options.simulateFailure` must be `"transient"` or `"permanent"`. Errors use the shape `{ error: { code, message, details? } }`.
 
+## Jenkins CI pipeline
+
+Jenkins runs as a separate local Compose project defined in `infra/jenkins/`. It uses the pinned `jenkins/jenkins:2.580.3-jdk21` image, copies the same pinned Bun `1.4.5` binary used by the application images, and installs the Docker CLI, Buildx, and Compose plugins. No Docker daemon runs inside the Jenkins container; it uses the host daemon through a bind-mounted socket.
+
+### Local setup
+
+Prerequisites: Docker Desktop (Linux containers), a healthy application PostgreSQL service for the test stage, and the repository checked out at the path that will be bind-mounted into Jenkins.
+
+```powershell
+Copy-Item infra/jenkins/.env.example infra/jenkins/.env
+# Edit infra/jenkins/.env and replace the local admin password and, if needed, the DB URL.
+docker compose up -d db
+docker compose -f infra/jenkins/compose.yaml --env-file infra/jenkins/.env up --build -d
+```
+
+Then open [http://127.0.0.1:8080](http://127.0.0.1:8080) and sign in with `JENKINS_ADMIN_ID` / `JENKINS_ADMIN_PASSWORD` from the ignored `infra/jenkins/.env`.
+
+- `infra/jenkins/.env.example` is tracked; `infra/jenkins/.env` is ignored and must never be committed.
+- On startup, `infra/jenkins/init.groovy.d/00-queuedesk-init.groovy` creates the local admin account, stores the PostgreSQL URL as Jenkins credential `queuedesk-database-url` (not in source control), and creates the Pipeline job `queuedesk-ci` pointing at branch `main` and `Jenkinsfile`.
+- `00-queuedesk-init.groovy` configures Poll SCM every minute. `01-trigger-build.groovy` schedules only an initial build when the job has no previous builds; later builds are started by Poll SCM when `main` changes (or manually in the Jenkins UI).
+- `02-git-safe.groovy` and the image Dockerfile allow Git to read the read-only bind mount `/workspace/queuedesk` for the local-only checkout. `JAVA_OPTS` enables `ALLOW_LOCAL_CHECKOUT`.
+- The repository is bind-mounted read-only at `/workspace/queuedesk`; Jenkins checks it out into its own workspace for builds.
+- The test stage uses `host.docker.internal:5433` on Docker Desktop to reach the host-published PostgreSQL port. Change `JENKINS_DATABASE_URL` if your `POSTGRES_PORT` differs.
+
+Jenkins plugins in `infra/jenkins/plugins.txt`:
+
+| Plugin                | Why it is installed                                                                                                                                   |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `git`                 | Checks out `main` from the mounted repository and polls for new commits.                                                                              |
+| `workflow-aggregator` | Provides Declarative Pipeline / Pipeline runtime for the root `Jenkinsfile`.                                                                          |
+| `credentials-binding` | Injects the `queuedesk-database-url` secret only into the test stage.                                                                                 |
+| `github`              | GitHub repository integration metadata for the GitHub-hosted project; the current local setup uses Poll SCM and does not require a webhook.           |
+| `pipeline-stage-view` | Displays the Pipeline stage view in the Jenkins UI. Jenkins resolves their transitive plugin dependencies automatically through `jenkins-plugin-cli`. |
+
+### Pipeline stages
+
+| Stage                      | What it verifies                                                                                                                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `1. Checkout`              | Checks out the repository revision and records commit metadata.                                                                                                                                                                 |
+| `2. Environment`           | Prints Bun, Docker, Buildx, and Compose versions and the working tree status.                                                                                                                                                   |
+| `3. Install dependencies`  | Runs `bun install --frozen-lockfile` for a reproducible install.                                                                                                                                                                |
+| `4. Lint`                  | Runs `bun run lint` across web, shared, and worker workspaces.                                                                                                                                                                  |
+| `5. Type checking`         | Runs `bun run typecheck` across all workspaces.                                                                                                                                                                                 |
+| `6. Tests`                 | Binds `queuedesk-database-url` to `DATABASE_URL` and runs `bun run test` (98 tests).                                                                                                                                            |
+| `7. Application build`     | Runs `bun run build` for the web app under Bun/webpack.                                                                                                                                                                         |
+| `8. Docker image builds`   | Builds `queuedesk-web:<short-sha>`/`:latest` and `queuedesk-worker:<short-sha>`/`:latest` from the root context.                                                                                                                |
+| `9. End-to-end smoke test` | Starts a temporary full Compose stack (`queuedesk-ci-smoke`) on alternate ports, waits for healthy `web`/`worker`, runs `bun run smoke`, and removes the temporary containers, volumes, and local smoke images in an exit trap. |
+| `10. Post-build`           | Records the successful commit summary. Any failed stage fails the pipeline; `post` emits success/failure status without deleting unrelated Docker resources.                                                                    |
+
+The pipeline keeps the last 10 builds, uses the same pinned Bun version in Jenkins and the application images, and has a 30-minute timeout. `disableConcurrentBuilds()` serializes overlapping Poll SCM detections so builds cannot share a workspace or the temporary smoke stack. A failing lint, typecheck, test, build, image-build, or smoke step stops the pipeline with a non-zero exit. The M6 `Jenkinsfile` removes the old global `docker system prune` cleanup; cleanup is limited to the smoke project's own containers, volumes, and images.
+
+### Triggering and security notes
+
+- Local commits on `main` are detected by Poll SCM against the mounted repository (typically within one minute). Pushing to GitHub alone does not reach this local Jenkins instance unless a publicly reachable Jenkins URL/webhook and GitHub credentials are configured; that remote webhook setup is intentionally out of scope for the local-learning configuration.
+- The mounted Docker socket gives the Jenkins container powerful host-level access. This is a deliberate convenience for a disposable local-learning environment, not a hardened production CI design. Do not expose this Jenkins instance to untrusted networks or reuse it as-is for production workloads.
+- The admin password and database URL live in Jenkins configuration/environment and the ignored `infra/jenkins/.env`; they are not present in `Jenkinsfile`, Compose defaults, or committed files.
+
+### Jenkins troubleshooting
+
+- **Jenkins container exits immediately:** inspect `docker compose -f infra/jenkins/compose.yaml --env-file infra/jenkins/.env logs jenkins`. The Compose file requires `JENKINS_ADMIN_PASSWORD` and `JENKINS_DATABASE_URL`.
+- **Tests cannot connect to PostgreSQL:** ensure `docker compose up -d db` is healthy on host port `5433`, and that `JENKINS_DATABASE_URL` uses `host.docker.internal` (Docker Desktop) rather than `localhost`. If the app database is down, start it before running the pipeline.
+- **Docker permission or socket errors:** verify Docker Desktop is running and the Compose `group_add: ["0"]` plus `/var/run/docker.sock` bind mount are present. This setup assumes the standard Docker Desktop socket permissions.
+- **Git safe-directory or local checkout errors:** keep `JAVA_OPTS=-Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true` and verify `/workspace/queuedesk` is mounted read-only. Rebuild Jenkins after changing the Dockerfile or plugins: `docker compose -f infra/jenkins/compose.yaml --env-file infra/jenkins/.env up --build -d`.
+- **Smoke-stage port conflict:** stop any leftover stack with `docker compose -p queuedesk-ci-smoke down -v --remove-orphans`, or adjust the alternate ports in the smoke stage and `SMOKE_BASE_URL`. Do not stop the main stack just to run Jenkins; they use different ports (main `3000/5433/5672/15672`; smoke `3100/5434/5673/15673`).
+- **`docker compose` is unknown inside Jenkins:** rebuild the Jenkins image with the documented `up --build -d` command so the `docker-compose-plugin` package from `infra/jenkins/Dockerfile` is installed.
+
 ## Environment variables
 
 See [.env.example](.env.example) for the variables used across the project:
@@ -248,3 +380,17 @@ See [.env.example](.env.example) for the variables used across the project:
 - `WORKER_HEALTH_FILE` is the optional heartbeat file path used by the worker health check; the worker Dockerfile defaults it to `/tmp/worker-healthy`.
 
 Variables are documented with local-development placeholder values only. Database and broker credentials must never be exposed through `NEXT_PUBLIC_*` variables. Keep Compose service credentials (`RABBITMQ_USER`/`RABBITMQ_PASSWORD`) and PostgreSQL credentials aligned with the URLs derived inside Compose and with local `DATABASE_URL`/`RABBITMQ_URL` when changing them. Dockerfile builds do not copy `.env` files; provide secrets at runtime through the environment or a secrets mechanism.
+
+Smoke-test overrides (optional, read by `scripts/smoke-test.ts`): `SMOKE_BASE_URL`, `SMOKE_TIMEOUT_MS`, `SMOKE_POLL_INTERVAL_MS`, and `SMOKE_MAX_ATTEMPTS`.
+
+Jenkins configuration lives in the ignored `infra/jenkins/.env`; see [`infra/jenkins/.env.example`](infra/jenkins/.env.example) for `JENKINS_PORT`, `JENKINS_ADMIN_ID`, `JENKINS_ADMIN_PASSWORD`, `JENKINS_DATABASE_URL`, `JENKINS_REPO_URL`, `JENKINS_BRANCH`, `JENKINS_JOB_NAME`, and `JENKINS_POLL_SCHEDULE`. The password and database URL are required and must be local-only values; do not reuse them in shared environments.
+
+## Known limitations
+
+- This is a local-learning/production-like stack, not a hardened deployment: the dashboard/API have no user authentication or TLS, and credentials use documented local-development defaults. No backup/restore automation, secrets manager, resource limits, or orchestrator policies are included.
+- Delivery is at-least-once, not exactly-once. The create/publish, retry-publish, stale-lease recovery, and terminal-failure/DLQ crash windows described in [RabbitMQ and job processing](#rabbitmq-and-job-processing) remain deliberate trade-offs; the DLQ has no replay API/UI.
+- Retry TTL (5,000 ms) and processing lease (10,000 ms) are fixed code constants; only `JOB_MAX_ATTEMPTS` is configurable. The worker heartbeat signals liveness, not full processing health.
+- Application images are relatively large because they include Bun, production dependencies, and generated Prisma runtime files; no registry publishing, vulnerability scanning, image signing, or aggressive image slimming is included.
+- Jenkins uses the host Docker socket and Poll SCM against a mounted local repository. It has no hardened controller/agent split, remote GitHub webhook ingress, deployment stage, or production credential management; do not expose it to untrusted networks. The smoke stage creates and deletes its own temporary Compose project on alternate ports, so port collisions must be handled as noted in [Jenkins troubleshooting](#jenkins-troubleshooting).
+- `bun run smoke` intentionally leaves the three verification jobs and one DLQ message behind for inspection because the API has no delete endpoint. Use `docker compose down -v` only when a full local data reset is intended.
+- There is no committed browser E2E or visual-regression test suite. Screenshots are static captures of the local Compose UI; the live behavior is covered by the HTTP smoke test and the API/worker test suites.

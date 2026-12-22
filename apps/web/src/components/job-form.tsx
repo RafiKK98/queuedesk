@@ -104,6 +104,7 @@ export function JobForm({ onCreated }: { onCreated: (job: JobDto) => void }) {
       </div>
 
       <form
+        aria-busy={isSubmitting}
         className="mt-5 grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-start"
         onSubmit={handleSubmit}
         noValidate
@@ -124,6 +125,8 @@ export function JobForm({ onCreated }: { onCreated: (job: JobDto) => void }) {
               setSuccessMessage(null);
             }}
             maxLength={100}
+            autoComplete="off"
+            required
             placeholder="Monthly sales summary"
             aria-invalid={Boolean(fieldErrors.name)}
             aria-describedby={fieldErrors.name ? "job-name-error" : undefined}
@@ -148,6 +151,8 @@ export function JobForm({ onCreated }: { onCreated: (job: JobDto) => void }) {
             min={1}
             max={10000}
             step={1}
+            autoComplete="off"
+            required
             value={recordCount}
             onChange={(event) => {
               setRecordCount(event.target.value);

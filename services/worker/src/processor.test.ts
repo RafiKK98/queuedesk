@@ -400,6 +400,44 @@ describe("processJob", () => {
     expect(storedJob.attempts).toBe(2);
   });
 
+  it("marks a PENDING job FAILED without processing when its attempt limit is already exhausted", async () => {
+    const job = await createTestJob({
+      name: "Exhausted pending report",
+      input: { recordCount: 3 },
+      status: "PENDING",
+      attempts: 3,
+    });
+    const logger = createTestLogger();
+    const generateReport = vi.fn();
+
+    const result = await processJob(job.id, {
+      prisma,
+      logger,
+      generateReport,
+      workerId: "worker-a",
+      maxAttempts: 3,
+    });
+    const storedJob = await prisma.job.findUniqueOrThrow({ where: { id: job.id } });
+
+    expect(result).toEqual({
+      outcome: "failed",
+      jobId: job.id,
+      status: "FAILED",
+      attempts: 3,
+      maxAttempts: 3,
+    });
+    expect(generateReport).not.toHaveBeenCalled();
+    expect(storedJob.status).toBe("FAILED");
+    expect(storedJob.attempts).toBe(3);
+    expect(storedJob.completedAt).toBeInstanceOf(Date);
+    expect(storedJob.result).toBeNull();
+    expect(storedJob.errorMessage).toBe(
+      "The report could not be generated after the maximum number of attempts.",
+    );
+    expect(storedJob.processingOwner).toBeNull();
+    expect(storedJob.leaseExpiresAt).toBeNull();
+  });
+
   it("marks an interrupted PROCESSING job FAILED instead of reclaiming when the attempt limit is reached", async () => {
     const job = await createTestJob({
       name: "Exhausted interrupted report",

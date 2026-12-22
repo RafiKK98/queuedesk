@@ -87,6 +87,7 @@ export function JobDetailPanel({ jobId, onClear }: JobDetailPanelProps) {
 
   return (
     <aside
+      id="job-detail-panel"
       aria-labelledby="job-detail-heading"
       className="rounded-xl border border-slate-200 bg-white shadow-sm lg:sticky lg:top-6"
     >
@@ -118,8 +119,20 @@ export function JobDetailPanel({ jobId, onClear }: JobDetailPanelProps) {
       ) : null}
 
       {jobId && loading && !job ? (
-        <div role="status" className="px-6 py-10 text-center text-sm text-slate-500">
-          Loading job details...
+        <div role="status" aria-live="polite" className="space-y-4 px-5 py-5 sm:px-6">
+          <span className="sr-only">Loading job details...</span>
+          <div aria-hidden="true" className="space-y-2">
+            <div className="h-5 w-2/3 animate-pulse rounded bg-slate-200" />
+            <div className="h-3 w-1/3 animate-pulse rounded bg-slate-100" />
+          </div>
+          <div aria-hidden="true" className="grid grid-cols-2 gap-4">
+            {[0, 1, 2, 3].map((item) => (
+              <div key={item} className="space-y-2">
+                <div className="h-3 w-1/2 animate-pulse rounded bg-slate-100" />
+                <div className="h-4 w-2/3 animate-pulse rounded bg-slate-200" />
+              </div>
+            ))}
+          </div>
         </div>
       ) : null}
 
@@ -141,9 +154,19 @@ export function JobDetailPanel({ jobId, onClear }: JobDetailPanelProps) {
       {job ? (
         <div className="space-y-5 px-5 py-5 sm:px-6">
           {error ? (
-            <p role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              Could not refresh job details: {error}
-            </p>
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"
+            >
+              <span>Could not refresh job details: {error}</span>
+              <button
+                type="button"
+                onClick={handleRetry}
+                className="shrink-0 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
+              >
+                Retry
+              </button>
+            </div>
           ) : null}
 
           <div>
@@ -203,7 +226,10 @@ export function JobDetailPanel({ jobId, onClear }: JobDetailPanelProps) {
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Result</p>
             {job.result !== null && job.result !== undefined ? (
-              <pre className="mt-2 max-h-72 overflow-auto rounded-lg bg-slate-950 p-3 text-xs leading-5 text-slate-100">
+              <pre
+                aria-label="Job result JSON"
+                className="mt-2 max-h-72 overflow-auto rounded-lg bg-slate-950 p-3 text-xs leading-5 text-slate-100"
+              >
                 {JSON.stringify(job.result, null, 2)}
               </pre>
             ) : (

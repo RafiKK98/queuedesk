@@ -21,7 +21,8 @@ export function JobsEmptyState() {
       </div>
       <h3 className="mt-4 text-sm font-semibold text-slate-950">No jobs yet</h3>
       <p className="mt-1 max-w-sm text-sm leading-6 text-slate-500">
-        Job submission and live status updates will appear here as the QueueDesk pipeline is built.
+        Submit a report job above to queue it for background processing. Live status updates will
+        appear here automatically.
       </p>
     </div>
   );
